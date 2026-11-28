@@ -1,9 +1,8 @@
-
 name: Robô 1 - Coleta de vagas
 
 on:
   schedule:
-    - cron: "0 */6 * * *"
+    - cron: "0 9 * * *"
   workflow_dispatch:
 
 permissions:
@@ -40,3 +39,4 @@ jobs:
 
       - name: Executar Robô 1
         run: python -u run_crawler.py
+        
