@@ -37,6 +37,33 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Conectar GitHub Actions ao Tailscale
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          ping: 100.90.8.58
+
+      - name: Configurar o celular como saída de internet
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo tailscale set --exit-node=100.90.8.58
+          echo "Exit Node configurado: 100.90.8.58"
+          tailscale status
+
+      - name: Confirmar saída brasileira
+        shell: bash
+        run: |
+          set -euo pipefail
+          COUNTRY="$(curl --fail --silent --show-error --max-time 30 https://ipinfo.io/country | tr -d '\r\n')"
+          echo "País do IP de saída: ${COUNTRY:-vazio}"
+          if [ "$COUNTRY" != "BR" ]; then
+            echo "::error::A saída não foi identificada como brasileira. A coleta foi interrompida para não executar fora do Tailscale."
+            exit 1
+          fi
+
       - name: Executar Robô 1
         run: python -u run_crawler.py
         
