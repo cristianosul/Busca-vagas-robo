@@ -1735,21 +1735,7 @@ async def scheduler():
 async def background_import_and_scheduler():
     """Inicia somente o agendador; não importa arquivos históricos do SINE."""
     await scheduler()
-    try:
-        imported = await asyncio.to_thread(import_fgtas_jobs)
-        if imported.get("skipped"):
-            logger.warning("FGTAS/SINE: %s", imported["errors"][0])
-        else:
-            logger.info(
-                "FGTAS/SINE em segundo plano: registros lidos=%s; novas vagas=%s; erros=%s",
-                imported["jobs_seen"], imported["jobs_added"], len(imported["errors"]),
-            )
-        for error in imported["errors"]:
-            logger.warning("FGTAS/SINE: %s", error)
-    except Exception:
-        logger.exception("FGTAS/SINE: falha na importação em segundo plano.")
-    await scheduler()
-
+    
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
