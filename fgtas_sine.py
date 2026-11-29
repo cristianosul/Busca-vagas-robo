@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Coletor experimental do painel FGTAS/SINE de Caxias do Sul.
 
-Consulta a página oficial, baixa o PDF diário e gera JSON compatível com
-o importador FGTAS já existente no Robô 1. Não acessa nem altera o banco.
+Consulta a página oficial, baixa o PDF mais recente e gera JSON compatível.
+Não acessa nem altera o banco de dados.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import json
 import logging
 import re
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 from zoneinfo import ZoneInfo
@@ -30,6 +30,7 @@ CITY = "Caxias do Sul"
 SOURCE = "FGTAS/SINE Caxias do Sul"
 USER_AGENT = "BuscaVagasBot/0.1 (+respectful public job listing collection)"
 MAX_PDF_BYTES = 20 * 1024 * 1024
+MAX_EDITION_OFFSET_DAYS = 7
 JOB_START = re.compile(r"(?<!\d)(\d{7})\s*[–—-]\s*")
 SALARY = re.compile(r"R\$\s*[\d.]+,\d{2}(?:\s*(?:A|À)\s*R\$\s*[\d.]+,\d{2})?", re.I)
 
@@ -182,7 +183,6 @@ def parse_jobs(pdf_bytes: bytes, edition_date: str, pdf_url: str) -> dict:
                 "NÃO PRECISA DE EXPERIÊNCIA" in upper
                 or "NAO PRECISA DE EXPERIENCIA" in upper
             ),
-            # O PDF é a referência oficial; a candidatura é presencial na agência.
             "application_url": pdf_url,
             "application_instructions": (
                 "Consulte a disponibilidade antes de se deslocar. Anote o código "
@@ -216,12 +216,19 @@ def parse_jobs(pdf_bytes: bytes, edition_date: str, pdf_url: str) -> dict:
 def collect() -> dict:
     with _client() as client:
         pdf_url, edition_date = find_latest_pdf(client)
-        today = datetime.now(ZoneInfo("America/Sao_Paulo")).date().isoformat()
-        if edition_date != today:
+        today = datetime.now(ZoneInfo("America/Sao_Paulo")).date()
+        edition = date.fromisoformat(edition_date)
+        earliest_allowed = today - timedelta(days=MAX_EDITION_OFFSET_DAYS)
+        latest_allowed = today + timedelta(days=MAX_EDITION_OFFSET_DAYS)
+
+        if not earliest_allowed <= edition <= latest_allowed:
             raise CollectionError(
-                f"A página anuncia {edition_date}, mas hoje é {today}. "
-                "Coleta interrompida para evitar importar painel antigo."
+                f"A página oficial anuncia a edição de {edition_date}; "
+                f"hoje é {today.isoformat()}. A coleta aceita somente edições "
+                f"entre {earliest_allowed.isoformat()} e {latest_allowed.isoformat()} "
+                f"(limite de {MAX_EDITION_OFFSET_DAYS} dias para trás ou para frente)."
             )
+
         pdf_bytes = download_pdf(client, pdf_url)
     return parse_jobs(pdf_bytes, edition_date, pdf_url)
 
