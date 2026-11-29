@@ -1458,12 +1458,10 @@ async def _run_crawl_unlocked() -> dict:
             fgtas_res["jobs_seen"],
             fgtas_res["jobs_added"],
         )
+  
     except Exception as exc:
+        # Falha na publicação atual não autoriza recuperar vagas de JSON antigo.
         stats["errors"].append(f"FGTAS/SINE coleta ao vivo: {str(exc)[:180]}")
-        fallback = await asyncio.to_thread(_import_fgtas_jobs_unlocked)
-        stats["jobs_seen"] += fallback["jobs_seen"]
-        stats["jobs_added"] += fallback["jobs_added"]
-        stats["errors"].extend(fallback["errors"])
 
     headers = {
         "User-Agent": cfg.get(
