@@ -1387,7 +1387,7 @@ def sync_fgtas_live(allow_stale: bool = True, save_json: bool = True) -> dict:
         "errors": [],
         "edition_date": "",
     }
-    payload = collect_fgtas(allow_stale=allow_stale)
+    payload = collect_fgtas()
     summary["edition_date"] = clean(payload.get("publication_date"))
     if payload.get("warning"):
         summary["errors"].append(f"FGTAS/SINE aviso: {payload['warning']}")
