@@ -1415,72 +1415,19 @@ def sync_fgtas_live(allow_stale: bool = True, save_json: bool = True) -> dict:
 
 
 def _import_fgtas_jobs_unlocked() -> dict:
-    """Importa a versão mais recente de cada vaga FGTAS/SINE por município+código."""
-    result = {"jobs_seen": 0, "jobs_added": 0, "files_used": [], "errors": []}
-    paths = []
-    if FGTAS_DATA_PATH.exists():
-        paths.append(FGTAS_DATA_PATH)
-    paths.extend(p for p in BASE.glob("fgtas_sine_*.json") if p not in paths)
-    if not paths:
-        result["errors"].append("Nenhum arquivo fgtas_sine_*.json encontrado para importar.")
-        return result
-
-    loaded, newest = [], {}
-    for data_path in sorted(paths, key=lambda p: p.name.lower()):
-        try:
-            payload = json.loads(data_path.read_text(encoding="utf-8"))
-            if not isinstance(payload, dict) or not isinstance(payload.get("items", []), list):
-                raise ValueError("Formato JSON ou lista de vagas inválido.")
-            date_text = clean(payload.get("publication_date") or payload.get("generated_at"))
-            match = re.search(r"(20\d{2}-\d{2}-\d{2})", data_path.name)
-            if match and match.group(1) > date_text[:10]:
-                date_text = match.group(1)
-            date_key = date_text[:10] if re.match(r"20\d{2}-\d{2}-\d{2}", date_text) else ""
-            loaded.append((data_path, payload, payload.get("items", []), date_key, data_path.stat().st_mtime))
-        except Exception as exc:
-            result["errors"].append(f"{data_path.name}: {str(exc)[:160]}")
-
-    for path, payload, items, date_key, mtime in loaded:
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            code, title = clean(item.get("source_id")), clean(item.get("title"))
-            if not code or not title:
-                continue
-            location = clean(item.get("location"))
-            if not location:
-                location = ", ".join(x for x in (clean(payload.get("city")), clean(payload.get("state")) or "RS") if x)
-            city_key = normalized_text(location.split(",")[0])
-            key = (city_key, code)
-            rank = (date_key, mtime, path.name.lower())
-            if key not in newest or rank > newest[key][0]:
-                newest[key] = (rank, path, payload, item, location)
-
-    used = set()
-    for _, path, payload, item, location in newest.values():
-        used.add(path.name)
-        code = clean(item.get("source_id"))
-        job = _fgtas_item_to_job(item, payload, default_location=location)
-        if not job:
-            result["errors"].append(f"{path.name}: registro inválido para vaga {code}.")
-            continue
-        result["jobs_seen"] += 1
-        result["jobs_added"] += upsert(job)
-    result["files_used"] = sorted(used)
-    return result
+    """Importação histórica desativada: arquivos JSON antigos nunca são lidos."""
+    return {
+        "jobs_seen": 0,
+        "jobs_added": 0,
+        "files_used": [],
+        "errors": ["Importação histórica FGTAS/SINE desativada; nenhum JSON antigo foi lido."],
+        "skipped": True,
+    }
 
 
 def import_fgtas_jobs() -> dict:
-    """Importa FGTAS somente quando nenhuma coleta estiver gravando no banco."""
-    with exclusive_database_job() as acquired:
-        if not acquired:
-            return {
-                "jobs_seen": 0,
-                "jobs_added": 0,
-                "errors": ["Importação FGTAS adiada: já existe uma coleta/importação em andamento."],
-                "skipped": True,
-            }
-        return _import_fgtas_jobs_unlocked()
+    """Compatibilidade: não importa arquivos antigos do FGTAS/SINE."""
+    return _import_fgtas_jobs_unlocked()
 
 
 async def _run_crawl_unlocked() -> dict:
