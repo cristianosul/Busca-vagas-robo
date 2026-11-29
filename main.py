@@ -1729,9 +1729,8 @@ async def scheduler():
 
 
 async def background_import_and_scheduler():
-    """Importa arquivos FGTAS depois que a API já está disponível."""
-    logger = logging.getLogger("uvicorn.error")
-    await asyncio.sleep(3)
+    """Inicia somente o agendador; não importa arquivos históricos do SINE."""
+    await scheduler()
     try:
         imported = await asyncio.to_thread(import_fgtas_jobs)
         if imported.get("skipped"):
