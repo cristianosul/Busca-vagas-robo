@@ -1,11 +1,10 @@
-
 from __future__ import annotations
 
 import asyncio
 import logging
 import sys
 
-from main import init_db, import_fgtas_jobs, run_crawl
+from main import init_db, run_crawl
 
 
 def configure_logging() -> None:
@@ -15,8 +14,6 @@ def configure_logging() -> None:
         handlers=[logging.StreamHandler(sys.stdout)],
         force=True,
     )
-
-    # O coletor atual utiliza este logger.
     logger = logging.getLogger("uvicorn.error")
     logger.handlers = logging.getLogger().handlers
     logger.setLevel(logging.INFO)
@@ -26,33 +23,13 @@ def configure_logging() -> None:
 def main() -> int:
     configure_logging()
     logger = logging.getLogger("busca_vagas.runner")
-
     try:
         logger.info("ROBÔ 1: iniciando execução independente.")
-
         logger.info("Verificando e inicializando o banco Neon.")
         init_db()
         logger.info("Banco inicializado com sucesso.")
 
-        logger.info("Iniciando importação FGTAS/SINE.")
-        imported = import_fgtas_jobs()
-
-        if imported.get("skipped"):
-            raise RuntimeError(
-                "Importação FGTAS/SINE não executada: "
-                + "; ".join(imported.get("errors", []))
-            )
-
-        logger.info(
-            "FGTAS/SINE: registros lidos=%s; novas vagas=%s; erros=%s",
-            imported.get("jobs_seen", 0),
-            imported.get("jobs_added", 0),
-            len(imported.get("errors", [])),
-        )
-
-        for error in imported.get("errors", []):
-            logger.warning("FGTAS/SINE: %s", error)
-
+        # Não importar arquivos JSON históricos do FGTAS/SINE.
         logger.info("Iniciando coleta nacional.")
         result = asyncio.run(run_crawl())
 
@@ -72,13 +49,10 @@ def main() -> int:
             result.get("expired_jobs", 0),
             len(result.get("errors", [])),
         )
-
         for error in result.get("errors", []):
             logger.warning("COLETA: %s", error)
-
         logger.info("ROBÔ 1: execução finalizada.")
         return 0
-
     except Exception:
         logger.exception("ROBÔ 1: falha na execução.")
         return 1
