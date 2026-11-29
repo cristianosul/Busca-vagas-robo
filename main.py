@@ -1362,6 +1362,10 @@ def _fgtas_item_to_job(item: dict, payload: dict, default_location: str | None =
     if not valid_http_url(url):
         return None
 
+    # Cada código do SINE precisa de URL única no banco, embora todos abram o PDF oficial.
+    safe_code = re.sub(r"[^A-Za-z0-9_-]", "", code)
+    url = url.split("#", 1)[0] + "#vaga-" + safe_code
+
     return {
         "title": title,
         "company": clean(item.get("company")) or "Confidencial",
