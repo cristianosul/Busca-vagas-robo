@@ -1450,22 +1450,8 @@ async def _run_crawl_unlocked() -> dict:
         "errors": [],
     }
 
-    try:
-        fgtas_res = await asyncio.to_thread(sync_fgtas_live, True, True)
-        stats["sources_checked"] += 1
-        stats["jobs_seen"] += fgtas_res["jobs_seen"]
-        stats["jobs_added"] += fgtas_res["jobs_added"]
-        stats["errors"].extend(fgtas_res["errors"])
-        logger.info(
-            "ROBÔ fonte FGTAS/SINE (%s): vistas=%s; novas=%s",
-            fgtas_res.get("edition_date") or "sem data",
-            fgtas_res["jobs_seen"],
-            fgtas_res["jobs_added"],
-        )
-  
-    except Exception as exc:
-        # Falha na publicação atual não autoriza recuperar vagas de JSON antigo.
-        stats["errors"].append(f"FGTAS/SINE coleta ao vivo: {str(exc)[:180]}")
+    # FGTAS/SINE é executado em workflow separado, com Tailscale.
+    # A coleta nacional não consulta a Prefeitura nem o PDF do SINE.
 
     headers = {
         "User-Agent": cfg.get(
