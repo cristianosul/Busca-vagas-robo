@@ -721,14 +721,30 @@ def _upsert_once(job: dict) -> bool:
 
 
 def upsert(job: dict) -> bool:
-    """Repete transações em deadlock/serialização sem perder o anúncio."""
+    """Repete gravações em falhas transitórias do PostgreSQL/Neon."""
     for attempt in range(4):
         try:
             return _upsert_once(job)
         except psycopg.Error as exc:
-            if getattr(exc, "sqlstate", None) not in ("40P01", "40001") or attempt == 3:
+            sqlstate = getattr(exc, "sqlstate", None)
+            retryable = (
+                isinstance(exc, psycopg.OperationalError)
+                or sqlstate in ("40P01", "40001")
+            )
+            if not retryable or attempt == 3:
                 raise
-            time.sleep(0.15 * (attempt + 1))
+
+            # O pool descarta conexões quebradas ao sair de _upsert_once.
+            # A próxima tentativa obtém uma conexão saudável.
+            delay = min(1.0 * (2 ** attempt), 8.0)
+            logging.getLogger("uvicorn.error").warning(
+                "NEON: falha transitória ao gravar vaga; "
+                "nova tentativa %s/3 em %.1fs (%s)",
+                attempt + 1,
+                delay,
+                type(exc).__name__,
+            )
+            time.sleep(delay)
     return False
 
 
