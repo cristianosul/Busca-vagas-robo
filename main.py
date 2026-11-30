@@ -1362,9 +1362,14 @@ def _fgtas_item_to_job(item: dict, payload: dict, default_location: str | None =
     if not valid_http_url(url):
         return None
 
-    # Cada código do SINE precisa de URL única no banco, embora todos abram o PDF oficial.
+    # Cada código do SINE precisa de URL única no banco,
+    # embora todos abram o PDF oficial.
+    # Use query string, não fragmento (#), pois o upsert
+    # remove fragmentos antes de salvar.
     safe_code = re.sub(r"[^A-Za-z0-9_-]", "", code)
-    url = url.split("#", 1)[0] + "#vaga-" + safe_code
+    base_url = url.split("#", 1)[0]
+    separator = "&" if "?" in base_url else "?"
+    url = f"{base_url}{separator}vaga={safe_code}"
 
     return {
         "title": title,
