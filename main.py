@@ -1746,14 +1746,13 @@ async def background_import_and_scheduler():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # O Render hospeda apenas o site e a API.
+    # As coletas automáticas são executadas exclusivamente pelo GitHub Actions.
     await asyncio.to_thread(init_db)
-    task = asyncio.create_task(background_import_and_scheduler())
+    logging.getLogger("uvicorn.error").info(
+        "Render: agendador automático desativado; coletas sob responsabilidade do GitHub Actions."
+    )
     yield
-    task.cancel()
-    try:
-        await task
-    except asyncio.CancelledError:
-        pass
 
 
 app = FastAPI(
