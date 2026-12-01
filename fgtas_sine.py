@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Coletor experimental do painel FGTAS/SINE de Caxias do Sul.
 
-Consulta a página oficial, baixa o PDF mais recente e gera JSON compatível.
+Consulta a página oficial, identifica a edição atual, baixa o PDF oficial e gera JSON.
 Não acessa nem altera o banco de dados.
 """
 from __future__ import annotations
@@ -12,6 +12,7 @@ import json
 import logging
 import re
 import sys
+import unicodedata
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
@@ -34,6 +35,16 @@ MAX_EDITION_OFFSET_DAYS = 7
 JOB_START = re.compile(r"(?<!\d)(\d{7})\s*[–—-]\s*")
 SALARY = re.compile(r"R\$\s*[\d.]+,\d{2}(?:\s*(?:A|À)\s*R\$\s*[\d.]+,\d{2})?", re.I)
 
+MONTHS = {
+    "janeiro": 1, "fevereiro": 2, "marco": 3, "abril": 4,
+    "maio": 5, "junho": 6, "julho": 7, "agosto": 8,
+    "setembro": 9, "outubro": 10, "novembro": 11, "dezembro": 12,
+}
+MONTH_PATTERN = (
+    r"(janeiro|fevereiro|mar[cç]o|abril|maio|junho|julho|agosto|"
+    r"setembro|outubro|novembro|dezembro)"
+)
+
 
 class CollectionError(RuntimeError):
     pass
@@ -47,46 +58,109 @@ def _client() -> httpx.Client:
     )
 
 
+def _date_from_text(text: str) -> str | None:
+    """Extrai a data da edição, aceitando ordinal (1º), 1o e dia numérico."""
+    normalized = re.sub(r"\s+", " ", text).replace("\xa0", " ")
+    patterns = (
+        rf"Vagas\s+de\s+Emprego\s+para\s+(\d{{1,2}})\s*(?:º|°|o)?\s+de\s+"
+        rf"{MONTH_PATTERN}\s+de\s+(\d{{4}})",
+        rf"Vagas\s+de\s+Emprego\s+para\s+(\d{{1,2}})\s*(?:º|°|o)?\s*/\s*"
+        rf"(\d{{1,2}})\s*/\s*(\d{{4}})",
+    )
+
+    match = re.search(patterns[0], normalized, re.I)
+    if match:
+        day, month_name, year = match.groups()
+        month_key = unicodedata.normalize("NFD", month_name.lower())
+        month_key = "".join(c for c in month_key if unicodedata.category(c) != "Mn")
+        try:
+            return date(int(year), MONTHS[month_key], int(day)).isoformat()
+        except (ValueError, KeyError):
+            return None
+
+    match = re.search(patterns[1], normalized, re.I)
+    if match:
+        day, month, year = match.groups()
+        try:
+            return date(int(year), int(month), int(day)).isoformat()
+        except ValueError:
+            return None
+
+    return None
+
+
 def find_latest_pdf(client: httpx.Client) -> tuple[str, str]:
     response = client.get(PAGE_URL)
     response.raise_for_status()
     soup = BeautifulSoup(response.text, "html.parser")
+
+    # A data da edição é a data do título "Vagas de Emprego para ...".
+    # Não usar "Publicado dia ..." como substituta: são datas diferentes.
     page_text = re.sub(r"\s+", " ", soup.get_text(" ", strip=True))
+    edition_date = _date_from_text(page_text)
 
-    match = re.search(
-        r"Vagas\s+de\s+Emprego\s+para\s+(\d{1,2})\s+de\s+"
-        r"(janeiro|fevereiro|março|abril|maio|junho|julho|agosto|"
-        r"setembro|outubro|novembro|dezembro)\s+de\s+(\d{4})",
-        page_text, re.I,
-    )
-    if not match:
-        raise CollectionError("Não foi possível identificar a data da edição na página oficial.")
+    # Alguns temas/CMS dividem o título em elementos. Tentar também os
+    # cabeçalhos e textos individuais antes de declarar falha.
+    if not edition_date:
+        candidates = []
+        for element in soup.find_all(["h1", "h2", "h3", "p", "div", "span"]):
+            text = element.get_text(" ", strip=True)
+            if text:
+                candidates.append(text)
+        for candidate in candidates:
+            edition_date = _date_from_text(candidate)
+            if edition_date:
+                break
 
-    months = {
-        "janeiro": 1, "fevereiro": 2, "março": 3, "abril": 4,
-        "maio": 5, "junho": 6, "julho": 7, "agosto": 8,
-        "setembro": 9, "outubro": 10, "novembro": 11, "dezembro": 12,
-    }
-    day, month_name, year = match.groups()
-    edition_date = date(int(year), months[month_name.lower()], int(day)).isoformat()
+    if not edition_date:
+        raise CollectionError(
+            "Não foi possível identificar a data da edição no título oficial "
+            "'Vagas de Emprego para ...'. A coleta foi interrompida por segurança."
+        )
 
+    # Preferir links identificados como painel/PDF. O domínio é validado
+    # independentemente do texto do botão.
+    candidates: list[tuple[int, str]] = []
     for anchor in soup.find_all("a", href=True):
-        href = urljoin(PAGE_URL, anchor["href"])
+        href = urljoin(PAGE_URL, anchor["href"].strip())
         parsed = urlparse(href)
         label = anchor.get_text(" ", strip=True).lower()
+        label_normalized = unicodedata.normalize("NFD", label)
+        label_normalized = "".join(
+            c for c in label_normalized if unicodedata.category(c) != "Mn"
+        )
         if (
-            parsed.scheme == "https"
-            and parsed.hostname == ALLOWED_PDF_HOST
-            and (parsed.path.lower().endswith(".pdf") or "painel" in label or "download" in label)
+            parsed.scheme != "https"
+            or parsed.hostname != ALLOWED_PDF_HOST
+            or parsed.username
+            or parsed.password
         ):
-            return href, edition_date
+            continue
 
-    raise CollectionError("A página oficial não apresentou um link PDF reconhecido.")
+        is_pdf_path = parsed.path.lower().endswith(".pdf")
+        is_panel_link = any(word in label_normalized for word in ("painel", "download", "abrir no navegador"))
+        if is_pdf_path or is_panel_link:
+            priority = 0 if is_pdf_path else 1
+            candidates.append((priority, href))
+
+    if not candidates:
+        raise CollectionError(
+            "A página oficial apresentou a data da edição, mas nenhum link PDF "
+            f"reconhecido no domínio permitido ({ALLOWED_PDF_HOST})."
+        )
+
+    candidates.sort(key=lambda item: item[0])
+    return candidates[0][1], edition_date
 
 
 def download_pdf(client: httpx.Client, url: str) -> bytes:
     parsed = urlparse(url)
-    if parsed.scheme != "https" or parsed.hostname != ALLOWED_PDF_HOST:
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname != ALLOWED_PDF_HOST
+        or parsed.username
+        or parsed.password
+    ):
         raise CollectionError("O PDF não pertence ao domínio oficial permitido.")
 
     chunks = []
@@ -261,3 +335,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+    
